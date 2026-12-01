@@ -36,7 +36,7 @@ public class JwtService {
 
         // Define the claims stored inside the JWT.
         JwtClaimsSet claims = JwtClaimsSet.builder()
-                .issuer("ridesharing-api")
+                .issuer("https://ridesharing-api")
                 .issuedAt(now)
                 .expiresAt(now.plus(jwtExpiration, ChronoUnit.MILLIS))
                 .subject(user.getEmail())
