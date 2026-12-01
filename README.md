@@ -1,6 +1,6 @@
 # RideShare Backend
 
-A ride-sharing backend built with **Java 21, Spring Boot, Spring Data JPA, Flyway, and PostgreSQL**. The project follows a layered monolithic architecture and implements user, driver, vehicle, ride lifecycle, and ride-offer management.
+A ride-sharing backend built with **Java 21, Spring Boot, Spring Data JPA, Flyway, PostgreSQL, and Spring Security**. The project follows a layered monolithic architecture and implements user registration, user/driver/vehicle management, ride lifecycle management, ride offers, BCrypt password hashing, and the foundation for JWT-based authentication.
 
 The goal is to demonstrate practical backend engineering concepts, including REST API design, relational database modeling, validation, transaction management, pessimistic database locking, concurrency control, database migrations, business-rule enforcement, automated testing, PostgreSQL integration testing, HTTP-level workflow testing, and Git-based development.
 
@@ -33,7 +33,7 @@ The goal is to demonstrate practical backend engineering concepts, including RES
 - PostgreSQL persistence using Spring Data JPA.
 - Application-level duplicate checks and database uniqueness constraints for email and phone.
 - User roles: `RIDER` and `DRIVER`.
-- BCrypt password-hash storage foundation added to the `User` entity; plain-text passwords are not stored.
+- BCrypt password hashing for public user registration; plain-text passwords are not stored.
 - Search users independently by name and email.
 - Pagination and sorting through Spring Data `Pageable`.
 - Validation for names, email addresses, and phone numbers.
@@ -140,7 +140,7 @@ Offer statuses:
 - Fresh databases execute the initial migration automatically.
 - PostgreSQL schema history is tracked through `flyway_schema_history`.
 
-### 9. Security Foundation
+### 9. Authentication and Security (In Progress)
 
 - Spring Security and OAuth2 Resource Server dependencies integrated.
 - `SecurityConfig` defines the initial security filter chain.
@@ -150,15 +150,32 @@ Offer statuses:
 - `User` includes a `passwordHash` field mapped to `password_hash`.
 - Flyway migration `V2__add_password_hash_to_users.sql` adds the password-hash column.
 - The password-hash column is currently nullable to preserve existing user records created before authentication was introduced.
-- Four unit tests cover BCrypt hashing, password matching, rejection of incorrect passwords, and salted-hash uniqueness.
+- Public registration is implemented through `POST /api/auth/register`.
+- Registration validates name, email, phone, and password using `RegisterRequest`.
+- Registration normalizes email addresses, checks for duplicate email and phone values, assigns the `RIDER` role, and stores only the BCrypt password hash.
+- Registration returns a `UserResponse` without exposing the password hash.
+- `LoginRequest` and `AuthResponse` DTOs have been created for the upcoming login flow.
+- `JwtConfig` provides an HS256 JWT encoder and decoder using Spring Security's Nimbus implementation.
+- The JWT signing secret is supplied through the `JWT_SECRET` environment variable as a Base64-encoded secret; it is not stored in source control.
+- `app.jwt.expiration` is configured to `3600000` milliseconds (one hour).
+- `JwtService` generates signed JWTs containing the issuer, subject (user email), user ID, role, issued-at time, and expiration time.
+- Unit tests cover BCrypt behavior, registration business logic, registration HTTP behavior, and JWT generation/claim/expiration behavior.
 
-**Security limitation:** Authentication and authorization are not complete. Registration, login, JWT generation and validation, endpoint protection, and role-based access control remain to be implemented. The current `permitAll()` configuration is temporary and must be replaced before treating the API as secured.
+**Security limitation:** Login, issuing tokens as part of successful authentication, enforcing JWT authentication on incoming requests, stateless endpoint protection, and role-based authorization are not complete. The current `permitAll()` configuration is temporary and must be replaced before treating the API as secured.
 
 ## API Documentation
 
 Base URL for local development:
 
 `http://localhost:8080`
+
+### Authentication APIs
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/auth/register` | Register a new rider account with a BCrypt-hashed password |
+
+The login DTOs and JWT token-generation foundation are present, but a login endpoint has not yet been implemented.
 
 ### User APIs
 
@@ -448,7 +465,7 @@ Future schema changes should be introduced through new, versioned Flyway migrati
 
 The project uses **JUnit 5, Mockito, Spring MVC Test / MockMvc, Spring Boot Test, Testcontainers, and AssertJ**.
 
-The latest full Maven regression run confirms:
+The latest confirmed full Maven regression run (before the newest authentication and JWT test classes were added) reported:
 
 | Metric | Result |
 |---|---:|
@@ -458,6 +475,13 @@ The latest full Maven regression run confirms:
 | Failures | 0 |
 | Errors | 0 |
 | Skipped | 0 |
+
+Since that full regression run, focused tests have also passed for:
+- `AuthServiceTest` — 3 tests.
+- `AuthControllerTest` — 2 tests.
+- `JwtServiceTest` — 3 tests.
+
+A new full `mvn clean test` run is still required to publish an updated overall test count.
 
 ### Testing Layers
 
@@ -594,7 +618,7 @@ The project is currently a **monolithic application, not a microservices archite
 
 ## Project Status
 
-**Status: Core user, driver, vehicle, ride, and ride-offer workflows are implemented. Flyway database migration support is integrated. The security foundation now includes Spring Security dependencies, BCrypt password hashing, and a Flyway migration for password-hash storage. The latest full test run reports 160 passing tests across 15 test classes, including PostgreSQL-backed integration tests, concurrency scenarios, HTTP-level ride lifecycle testing, and BCrypt unit tests. Authentication and authorization are still in progress.**
+**Status: Core user, driver, vehicle, ride, and ride-offer workflows are implemented. Flyway database migration support is integrated. The security foundation includes Spring Security, BCrypt password hashing, public rider registration, JWT encoder/decoder configuration, and a JWT token-generation service. Login and enforcement of JWT-based authorization are still in progress. The latest confirmed full regression run reported 160 passing tests across 15 test classes; focused authentication and JWT tests added afterward have also passed, but a new full regression run is pending.**
 
 ### Implemented
 
@@ -630,17 +654,22 @@ The project is currently a **monolithic application, not a microservices archite
 - Database-level duplicate ride-offer constraint verification.
 - Concurrent integration tests for competing ride acceptance and duplicate offer creation.
 - HTTP-level ride lifecycle integration testing using MockMvc and PostgreSQL Testcontainers.
-- JUnit 5, Mockito, MockMvc, and Testcontainers test suites with 156 passing test methods across 14 classes.
+- JUnit 5, Mockito, MockMvc, and Testcontainers test suites; the latest confirmed full regression run passed 160 test methods across 15 classes, with additional focused authentication/JWT tests passing afterward.
 - Git-based incremental development and GitHub commits.
 - Spring Security and OAuth2 Resource Server dependencies.
 - BCrypt password encoder configuration and unit tests.
 - `password_hash` field and Flyway V2 migration.
+- Public user registration endpoint with request validation, duplicate checks, email normalization, and default `RIDER` role.
+- BCrypt password hashing during registration; password hashes are excluded from registration responses.
+- Registration service and controller unit/slice tests.
+- JWT HS256 encoder and decoder configuration using an environment-provided Base64 secret.
+- JWT token-generation service with issuer, subject, user ID, role, issue time, and expiration claims.
+- Focused JWT generation, claim, and expiration tests.
 
 ### In Progress
 
-- Implementing user registration with BCrypt password hashing.
-- Designing login and JWT-based authentication using Spring Security OAuth2 Resource Server.
-- Replacing the temporary permit-all security configuration with stateless authentication and endpoint authorization.
+- Implementing the login endpoint and integrating password verification with JWT issuance.
+- Replacing the temporary permit-all security configuration with stateless JWT authentication and endpoint authorization.
 - Adding role-based authorization for riders and drivers, including ownership checks for user-specific operations.
 - Expanding integration coverage for additional database and transaction edge cases.
 - Improving request validation consistency across all controllers.
@@ -656,8 +685,8 @@ The project is currently a **monolithic application, not a microservices archite
 
 #### 2. Security and Authentication
 
-- Complete registration and login endpoints.
-- Issue and validate JWT access tokens.
+- Complete the login endpoint and authenticate credentials using BCrypt password matching.
+- Return JWT access tokens after successful login.
 - Enforce stateless authentication and protect private API endpoints.
 - Add role-based authorization for riders and drivers.
 - Add ownership checks so users can perform only permitted operations on their own rides and accounts.
@@ -720,13 +749,14 @@ For an existing non-empty database without Flyway history, the configured baseli
 
 ### 3. Configure Database Credentials
 
-The application expects the `DB_USERNAME` and `DB_PASSWORD` environment variables. Set them before starting the application.
+The application expects the `DB_USERNAME` and `DB_PASSWORD` environment variables. The authentication configuration also expects `JWT_SECRET`, a Base64-encoded cryptographically random secret of at least 32 bytes. Set these variables before starting the application.
 
 On Windows PowerShell:
 
 ```powershell
 $env:DB_USERNAME="postgres"
 $env:DB_PASSWORD="your_password"
+$env:JWT_SECRET="your_base64_encoded_32_byte_secret"
 ```
 
 On macOS / Linux:
@@ -734,11 +764,12 @@ On macOS / Linux:
 ```bash
 export DB_USERNAME=postgres
 export DB_PASSWORD=your_password
+export JWT_SECRET=your_base64_encoded_32_byte_secret
 ```
 
 Use the username and password configured for your local PostgreSQL instance.
 
-Do not commit database passwords, API keys, or other secrets. Keep local credentials outside version control.
+Do not commit database passwords, JWT signing secrets, API keys, or other secrets. Keep local credentials outside version control. Changing the JWT secret invalidates tokens signed with the previous secret.
 
 ### 4. Start the Application
 
@@ -811,7 +842,7 @@ This project is designed to strengthen practical backend engineering skills, inc
 - PostgreSQL relationships, constraints, and indexing.
 - Flyway database migrations and schema versioning.
 - DTOs, validation, and exception handling.
-- Spring Security configuration and BCrypt password hashing.
+- Spring Security configuration, BCrypt password hashing, and JWT fundamentals.
 - Transaction management and JPA dirty checking.
 - State machines and business-rule validation.
 - Ride assignment and driver availability management.
