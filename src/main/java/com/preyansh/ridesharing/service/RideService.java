@@ -10,6 +10,8 @@ import com.preyansh.ridesharing.repository.UserRepository;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import java.util.List;
 import java.util.Optional;
@@ -121,13 +123,24 @@ public class RideService {
                 .toList();
     }
 
-    // Creates a ride.
+    // Creates a ride for the currently authenticated rider.
     @Transactional
     public RideResponse createRide(RideRequest request) {
-        User rider = userRepository.findById(request.riderId())
+
+        // Retrieve the authenticated user's JWT.
+        JwtAuthenticationToken authentication =
+                (JwtAuthenticationToken) SecurityContextHolder
+                        .getContext()
+                        .getAuthentication();
+
+        // Extract the rider ID from the JWT userId claim.
+        Long riderId = authentication.getToken().getClaim("userId");
+
+        // Retrieve the authenticated rider from the database.
+        User rider = userRepository.findById(riderId)
                 .orElseThrow(() ->
                         new UserNotFoundException(
-                                "User with id " + request.riderId() + " not found"
+                                "User with id " + riderId + " not found"
                         ));
 
         // Build a new ride using the validated request details.
@@ -292,5 +305,18 @@ public class RideService {
                 savedRide.getStatus(),
                 savedRide.getRequestedAt()
         );
+    }
+
+    // Retrieves the authenticated user's ID from the JWT.
+    private Long getAuthenticatedUserId() {
+
+        // Get the current authentication object.
+        JwtAuthenticationToken authentication =
+                (JwtAuthenticationToken) SecurityContextHolder
+                        .getContext()
+                        .getAuthentication();
+
+        // Extract the userId claim from the JWT.
+        return authentication.getToken().getClaim("userId");
     }
 }

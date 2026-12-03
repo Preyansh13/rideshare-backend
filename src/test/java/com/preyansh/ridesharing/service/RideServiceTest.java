@@ -17,6 +17,11 @@ import com.preyansh.ridesharing.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.AfterEach;
+
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -224,10 +229,12 @@ class RideServiceTest {
     void createRide_shouldCreateRideSuccessfully() {
 
         RideRequest request = new RideRequest(
-                1L,
                 "Baner, Pune",
                 "Pune Airport"
         );
+
+        // Authenticate as rider with ID 1.
+        authenticateAs(1L);
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(rider));
 
@@ -254,10 +261,12 @@ class RideServiceTest {
     void createRide_shouldThrowExceptionWhenRiderDoesNotExist() {
 
         RideRequest request = new RideRequest(
-                999L,
                 "Baner, Pune",
                 "Pune Airport"
         );
+
+        // Authenticate as a user who does not exist in the database.
+        authenticateAs(999L);
 
         when(userRepository.findById(999L)).thenReturn(Optional.empty());
 
@@ -487,5 +496,25 @@ class RideServiceTest {
 
         verify(rideRepository, never()).save(any(Ride.class));
         verifyNoInteractions(driverRepository);
+    }
+
+    // Sets up authentication using a JWT containing the specified user ID.
+    private void authenticateAs(Long userId) {
+
+        // Create a test JWT with the userId claim.
+        Jwt jwt = Jwt.withTokenValue("test-token")
+                .header("alg", "none")
+                .claim("userId", userId)
+                .build();
+
+        // Set the JWT as the current authenticated user.
+        SecurityContextHolder.getContext()
+                .setAuthentication(new JwtAuthenticationToken(jwt));
+    }
+
+    // Clear the security context after each test.
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
     }
 }

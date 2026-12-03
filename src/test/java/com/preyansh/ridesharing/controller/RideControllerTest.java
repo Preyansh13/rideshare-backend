@@ -11,8 +11,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -38,14 +40,19 @@ class RideControllerTest {
     void getRides_shouldReturnAllRidesAndHttp200() throws Exception {
 
         // Arrange: Create sample ride responses.
-        RideResponse ride1 = createRideResponse(8L, 2L, null, RideStatus.REQUESTED);
-        RideResponse ride2 = createRideResponse(9L, 3L, 1L, RideStatus.ACCEPTED);
+        RideResponse ride1 = createRideResponse(
+                8L, 2L, null, RideStatus.REQUESTED
+        );
+        RideResponse ride2 = createRideResponse(
+                9L, 3L, 1L, RideStatus.ACCEPTED
+        );
 
         // Configure the mock service to return both rides.
         when(rideService.getRides()).thenReturn(List.of(ride1, ride2));
 
         // Act and Assert: Send GET request and verify the response.
-        mockMvc.perform(get("/api/rides"))
+        mockMvc.perform(get("/api/rides")
+                        .with(authenticatedRequest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].id").value(8))
@@ -69,7 +76,8 @@ class RideControllerTest {
         when(rideService.getRideById(8L)).thenReturn(expectedRide);
 
         // Act and Assert: Send a GET request and verify the response.
-        mockMvc.perform(get("/api/rides/8"))
+        mockMvc.perform(get("/api/rides/8")
+                        .with(authenticatedRequest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(8))
                 .andExpect(jsonPath("$.pickupLocation").value("Baner, Pune"))
@@ -88,7 +96,8 @@ class RideControllerTest {
                 .thenThrow(new RideNotFoundException("Ride not found with id: 999"));
 
         // Act and Assert: Request a ride that does not exist.
-        mockMvc.perform(get("/api/rides/999"))
+        mockMvc.perform(get("/api/rides/999")
+                        .with(authenticatedRequest()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.message")
@@ -111,7 +120,8 @@ class RideControllerTest {
         when(rideService.getRidesByRiderId(2L)).thenReturn(rides);
 
         // Act and Assert: Retrieve rides for rider ID 2.
-        mockMvc.perform(get("/api/rides/rider/2"))
+        mockMvc.perform(get("/api/rides/rider/2")
+                        .with(authenticatedRequest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].riderId").value(2))
@@ -132,7 +142,8 @@ class RideControllerTest {
         when(rideService.getRidesByDriverId(1L)).thenReturn(rides);
 
         // Act and Assert: Retrieve rides assigned to driver ID 1.
-        mockMvc.perform(get("/api/rides/driver/1"))
+        mockMvc.perform(get("/api/rides/driver/1")
+                        .with(authenticatedRequest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].driverId").value(1));
@@ -153,7 +164,8 @@ class RideControllerTest {
                 .thenReturn(rides);
 
         // Act and Assert: Retrieve rides using the REQUESTED status.
-        mockMvc.perform(get("/api/rides/status/REQUESTED"))
+        mockMvc.perform(get("/api/rides/status/REQUESTED")
+                        .with(authenticatedRequest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].status").value("REQUESTED"));
@@ -167,7 +179,6 @@ class RideControllerTest {
 
         // Arrange: Create a valid ride request.
         RideRequest request = new RideRequest(
-                2L,
                 "Baner, Pune",
                 "Pune Airport"
         );
@@ -182,6 +193,7 @@ class RideControllerTest {
 
         // Act and Assert: Submit the ride request.
         mockMvc.perform(post("/api/rides")
+                        .with(authenticatedRequest())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -206,7 +218,8 @@ class RideControllerTest {
         when(rideService.cancelRide(8L)).thenReturn(cancelledRide);
 
         // Act and Assert: Send a PATCH request to cancel the ride.
-        mockMvc.perform(patch("/api/rides/8/cancel"))
+        mockMvc.perform(patch("/api/rides/8/cancel")
+                        .with(authenticatedRequest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(8))
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
@@ -226,7 +239,8 @@ class RideControllerTest {
         when(rideService.startRide(8L)).thenReturn(startedRide);
 
         // Act and Assert: Send a PATCH request to start the ride.
-        mockMvc.perform(patch("/api/rides/8/start"))
+        mockMvc.perform(patch("/api/rides/8/start")
+                        .with(authenticatedRequest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(8))
                 .andExpect(jsonPath("$.driverId").value(1))
@@ -247,7 +261,8 @@ class RideControllerTest {
         when(rideService.completeRide(8L)).thenReturn(completedRide);
 
         // Act and Assert: Send a PATCH request to complete the ride.
-        mockMvc.perform(patch("/api/rides/8/complete"))
+        mockMvc.perform(patch("/api/rides/8/complete")
+                        .with(authenticatedRequest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(8))
                 .andExpect(jsonPath("$.driverId").value(1))
@@ -255,6 +270,11 @@ class RideControllerTest {
 
         // Verify that the service was called with the correct ride ID.
         verify(rideService).completeRide(8L);
+    }
+
+    // Creates an authenticated JWT request for controller tests.
+    private RequestPostProcessor authenticatedRequest() {
+        return SecurityMockMvcRequestPostProcessors.jwt();
     }
 
     // Helper method to create consistent RideResponse objects for tests.

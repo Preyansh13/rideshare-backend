@@ -8,10 +8,14 @@ import com.preyansh.ridesharing.repository.*;
 import com.preyansh.ridesharing.service.RideOfferService;
 import com.preyansh.ridesharing.service.RideService;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -132,8 +136,10 @@ class RideWorkflowIntegrationTest {
         driver2 = driverRepository.saveAndFlush(driver2);
 
         // 5. Request a ride through the actual RideService.
+        // The rider ID is now obtained from the authenticated JWT.
+        authenticateAs(rider.getId());
+
         RideRequest request = new RideRequest(
-                rider.getId(),
                 "Pune Station",
                 "Hinjewadi"
         );
@@ -227,8 +233,9 @@ class RideWorkflowIntegrationTest {
         driver = driverRepository.saveAndFlush(driver);
 
         // ACT: Create a ride.
+        authenticateAs(rider.getId());
+
         RideRequest request = new RideRequest(
-                rider.getId(),
                 "Pune Station",
                 "Hinjewadi"
         );
@@ -321,8 +328,9 @@ class RideWorkflowIntegrationTest {
         driver2 = driverRepository.saveAndFlush(driver2);
 
         // ARRANGE: Create one ride and two pending offers.
+        authenticateAs(rider.getId());
+
         RideRequest request = new RideRequest(
-                rider.getId(),
                 "Pune Station",
                 "Hinjewadi"
         );
@@ -543,8 +551,10 @@ class RideWorkflowIntegrationTest {
         driver = driverRepository.saveAndFlush(driver);
 
         // ARRANGE: Create a ride through the actual RideService.
+        // The rider ID is now obtained from the authenticated JWT.
+        authenticateAs(rider.getId());
+
         RideRequest request = new RideRequest(
-                rider.getId(),
                 "Pune Station",
                 "Hinjewadi"
         );
@@ -599,5 +609,26 @@ class RideWorkflowIntegrationTest {
             // Another driver has already accepted the ride.
             return false;
         }
+    }
+
+    // Sets up authentication using a JWT containing the specified user ID.
+    private void authenticateAs(Long userId) {
+
+        // Create a test JWT with the userId and role claims.
+        Jwt jwt = Jwt.withTokenValue("test-token")
+                .header("alg", "none")
+                .claim("userId", userId)
+                .claim("role", "RIDER")
+                .build();
+
+        // Set the JWT as the current authenticated user.
+        SecurityContextHolder.getContext()
+                .setAuthentication(new JwtAuthenticationToken(jwt));
+    }
+
+    // Clear the security context after each test.
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
     }
 }

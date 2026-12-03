@@ -11,9 +11,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -101,13 +104,14 @@ class RideWorkflowHttpIntegrationTest {
         driver = driverRepository.saveAndFlush(driver);
 
         // ACT: Create a ride through the HTTP endpoint.
+        // The rider ID is now obtained from the authenticated JWT.
         RideRequest rideRequest = new RideRequest(
-                rider.getId(),
                 "Pune Station",
                 "Hinjewadi"
         );
 
         String createRideResponse = mockMvc.perform(post("/api/rides")
+                        .with(authenticatedAs(rider.getId(), "RIDER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(rideRequest)))
                 .andExpect(status().isCreated())
@@ -124,7 +128,8 @@ class RideWorkflowHttpIntegrationTest {
 
         // ACT: Create a ride offer through the HTTP endpoint.
         mockMvc.perform(post("/api/rides/{rideId}/offers/{driverId}",
-                        rideId, driver.getId()))
+                        rideId, driver.getId())
+                        .with(authenticatedAs(driverUser.getId(), "DRIVER")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.rideId").value(rideId))
                 .andExpect(jsonPath("$.driverId").value(driver.getId()))
@@ -138,7 +143,8 @@ class RideWorkflowHttpIntegrationTest {
         // ACT: Accept the ride offer through the HTTP endpoint.
         mockMvc.perform(patch(
                         "/api/rides/{rideId}/offers/{driverId}/accept",
-                        rideId, driver.getId()))
+                        rideId, driver.getId())
+                        .with(authenticatedAs(driverUser.getId(), "DRIVER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACCEPTED"));
 
@@ -153,7 +159,8 @@ class RideWorkflowHttpIntegrationTest {
         assertThat(busyDriver.getStatus()).isEqualTo(DriverStatus.BUSY);
 
         // ACT: Start the ride through the HTTP endpoint.
-        mockMvc.perform(patch("/api/rides/{rideId}/start", rideId))
+        mockMvc.perform(patch("/api/rides/{rideId}/start", rideId)
+                        .with(authenticatedAs(driverUser.getId(), "DRIVER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
 
@@ -163,7 +170,8 @@ class RideWorkflowHttpIntegrationTest {
         assertThat(startedRide.getStatus()).isEqualTo(RideStatus.IN_PROGRESS);
 
         // ACT: Complete the ride through the HTTP endpoint.
-        mockMvc.perform(patch("/api/rides/{rideId}/complete", rideId))
+        mockMvc.perform(patch("/api/rides/{rideId}/complete", rideId)
+                        .with(authenticatedAs(driverUser.getId(), "DRIVER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
 
@@ -184,5 +192,14 @@ class RideWorkflowHttpIntegrationTest {
                 .orElseThrow();
 
         assertThat(acceptedOffer.getStatus()).isEqualTo(RideOfferStatus.ACCEPTED);
+    }
+
+    // Creates an authenticated JWT request for the specified user and role.
+    private RequestPostProcessor authenticatedAs(Long userId, String role) {
+        return SecurityMockMvcRequestPostProcessors.jwt()
+                .jwt(jwt -> jwt
+                        .claim("userId", userId)
+                        .claim("role", role))
+                .authorities(new SimpleGrantedAuthority("ROLE_" + role));
     }
 }
