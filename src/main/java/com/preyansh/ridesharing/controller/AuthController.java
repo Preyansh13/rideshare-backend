@@ -7,15 +7,15 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.preyansh.ridesharing.dto.AuthResponse;
+import com.preyansh.ridesharing.dto.LoginRequest;
 import com.preyansh.ridesharing.dto.RegisterRequest;
 import com.preyansh.ridesharing.dto.UserResponse;
 import com.preyansh.ridesharing.service.AuthService;
 
 import jakarta.validation.Valid;
 
-// REST controller that handles authentication-related requests.
 @RestController
-// Defines the base URL for authentication endpoints.
 @RequestMapping("/api/auth")
 public class AuthController {
 
@@ -26,15 +26,25 @@ public class AuthController {
         this.authService = authService;
     }
 
-    // Registers a new user and returns the created user's details.
+    // Registers a new user and returns HTTP 201 Created.
     @PostMapping("/register")
     public ResponseEntity<UserResponse> registerUser(
             @Valid @RequestBody RegisterRequest registerRequest) {
 
-        // Delegate registration logic to the authentication service.
         UserResponse response = authService.registerUser(registerRequest);
 
-        // Return HTTP 201 Created with the registered user's details.
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(response);
+    }
+
+    // Authenticates an existing user and returns a JWT access token.
+    @PostMapping("/login")
+    public ResponseEntity<AuthResponse> loginUser(
+            @Valid @RequestBody LoginRequest loginRequest) {
+
+        AuthResponse response = authService.loginUser(loginRequest);
+
+        return ResponseEntity.ok(response);
     }
 }
