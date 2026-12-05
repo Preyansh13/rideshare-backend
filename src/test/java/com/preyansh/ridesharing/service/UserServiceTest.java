@@ -9,8 +9,11 @@ import com.preyansh.ridesharing.model.Role;
 import com.preyansh.ridesharing.model.User;
 import com.preyansh.ridesharing.repository.UserRepository;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -19,12 +22,18 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -35,6 +44,30 @@ class UserServiceTest {
 
     @InjectMocks
     private UserService userService;
+
+    // Sets up a default authenticated user before each test.
+    @BeforeEach
+    void setUp() {
+        authenticateAs(1L);
+    }
+
+    // Clears the security context after each test.
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
+    // Creates an authenticated JWT containing the specified user ID.
+    private void authenticateAs(Long userId) {
+
+        Jwt jwt = Jwt.withTokenValue("test-token")
+                .header("alg", "none")
+                .claim("userId", userId)
+                .build();
+
+        SecurityContextHolder.getContext()
+                .setAuthentication(new JwtAuthenticationToken(jwt));
+    }
 
     // Test retrieving a page containing users.
     @Test
@@ -94,7 +127,7 @@ class UserServiceTest {
         verify(userRepository).findAll(pageable);
     }
 
-    // Test retrieving a user when the supplied ID exists.
+    // Test retrieving a user when the supplied ID belongs to the authenticated user.
     @Test
     void getUserById_shouldReturnUserSuccessfully() {
 
@@ -130,6 +163,9 @@ class UserServiceTest {
 
         Long userId = 999L;
 
+        // Authenticate as the requested ID to pass the ownership check.
+        authenticateAs(userId);
+
         // Mock the repository to indicate that the user was not found.
         when(userRepository.findById(userId)).thenReturn(Optional.empty());
 
@@ -141,6 +177,21 @@ class UserServiceTest {
 
         // Verify that the repository was queried using the supplied ID.
         verify(userRepository).findById(userId);
+    }
+
+    // Test that a user cannot retrieve another user's profile.
+    @Test
+    void getUserById_shouldThrowExceptionWhenAccessingAnotherUsersProfile() {
+
+        Long anotherUserId = 2L;
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> userService.getUserById(anotherUserId)
+        );
+
+        // The repository must not be queried for another user's profile.
+        verifyNoInteractions(userRepository);
     }
 
     // Test creating a user with valid, unique details.
@@ -279,7 +330,7 @@ class UserServiceTest {
         verify(userRepository, never()).save(any(User.class));
     }
 
-    // Test successfully updating an existing user.
+    // Test successfully updating the authenticated user's profile.
     @Test
     void updateUser_shouldUpdateUserSuccessfully() {
 
@@ -332,6 +383,9 @@ class UserServiceTest {
 
         Long userId = 999L;
 
+        // Authenticate as the requested ID to pass the ownership check.
+        authenticateAs(userId);
+
         UserRequest request = createUserRequest(
                 "Preyansh",
                 "new@gmail.com",
@@ -349,6 +403,26 @@ class UserServiceTest {
 
         // No update or save should happen.
         verify(userRepository, never()).save(any(User.class));
+    }
+
+    // Test that a user cannot update another user's profile.
+    @Test
+    void updateUser_shouldThrowExceptionWhenUpdatingAnotherUsersProfile() {
+
+        Long anotherUserId = 2L;
+
+        UserRequest request = createUserRequest(
+                "Updated Name",
+                "updated@gmail.com",
+                "9876543212"
+        );
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> userService.updateUser(anotherUserId, request)
+        );
+
+        verifyNoInteractions(userRepository);
     }
 
     // Test that updating fails when another user already has the requested email.
@@ -483,7 +557,7 @@ class UserServiceTest {
         verify(userRepository).save(existingUser);
     }
 
-    // Test successfully deleting an existing user.
+    // Test successfully deleting the authenticated user's account.
     @Test
     void deleteUser_shouldDeleteUserSuccessfully() {
 
@@ -514,6 +588,9 @@ class UserServiceTest {
 
         Long userId = 999L;
 
+        // Authenticate as the requested ID to pass the ownership check.
+        authenticateAs(userId);
+
         // Indicate that no user exists with the supplied ID.
         when(userRepository.findById(userId)).thenReturn(Optional.empty());
 
@@ -527,7 +604,21 @@ class UserServiceTest {
         verify(userRepository, never()).delete(any(User.class));
     }
 
-    // Test partially updating only the user's name.
+    // Test that a user cannot delete another user's profile.
+    @Test
+    void deleteUser_shouldThrowExceptionWhenDeletingAnotherUsersProfile() {
+
+        Long anotherUserId = 2L;
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> userService.deleteUser(anotherUserId)
+        );
+
+        verifyNoInteractions(userRepository);
+    }
+
+    // Test partially updating only the authenticated user's name.
     @Test
     void patchUser_shouldUpdateNameOnlySuccessfully() {
 
@@ -568,7 +659,7 @@ class UserServiceTest {
                 .existsByPhoneAndIdNot(anyString(), anyLong());
     }
 
-    // Test partially updating only the user's email.
+    // Test partially updating only the authenticated user's email.
     @Test
     void patchUser_shouldUpdateEmailOnlySuccessfully() {
 
@@ -612,7 +703,7 @@ class UserServiceTest {
                 .existsByPhoneAndIdNot(anyString(), anyLong());
     }
 
-    // Test partially updating only the user's phone number.
+    // Test partially updating only the authenticated user's phone number.
     @Test
     void patchUser_shouldUpdatePhoneOnlySuccessfully() {
 
@@ -696,6 +787,26 @@ class UserServiceTest {
         assertEquals("9876543211", result.getPhone());
 
         verify(userRepository).save(existingUser);
+    }
+
+    // Test that a user cannot partially update another user's profile.
+    @Test
+    void patchUser_shouldThrowExceptionWhenUpdatingAnotherUsersProfile() {
+
+        Long anotherUserId = 2L;
+
+        UserPatchRequest request = createUserPatchRequest(
+                "Updated Name",
+                null,
+                null
+        );
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> userService.patchUser(anotherUserId, request)
+        );
+
+        verifyNoInteractions(userRepository);
     }
 
     // Test that a partial update fails when the requested email belongs to another user.
@@ -788,6 +899,9 @@ class UserServiceTest {
     void patchUser_shouldThrowExceptionWhenUserDoesNotExist() {
 
         Long userId = 999L;
+
+        // Authenticate as the requested ID to pass the ownership check.
+        authenticateAs(userId);
 
         UserPatchRequest request = createUserPatchRequest(
                 "Preyansh Sharma",

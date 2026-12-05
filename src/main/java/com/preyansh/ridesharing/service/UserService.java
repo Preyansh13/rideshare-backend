@@ -11,6 +11,10 @@ import com.preyansh.ridesharing.repository.UserRepository;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -34,91 +38,122 @@ public class UserService {
                 .map(this::toResponse);
     }
 
-    // Retrieves a user by ID or throws an exception if not found.
+    // Retrieves the authenticated user's profile.
     public UserResponse getUserById(Long id) {
+        verifyOwnership(id);
         return toResponse(findUserOrThrow(id));
     }
 
     // Creates a user after normalizing and checking the email.
     public UserResponse createUser(UserRequest userRequest) {
+
         // Normalizes the email before checking uniqueness and saving.
         String email = normalizeEmail(userRequest.getEmail());
+
         Optional<User> existingUser = userRepository.findByEmail(email);
+
         if (existingUser.isPresent()) {
             throw new UserAlreadyExistsException(
                     "User with this email already exists");
         }
+
         if (userRepository.existsByPhone(userRequest.getPhone())) {
             throw new UserAlreadyExistsException(
                     "User with this phone number already exists");
         }
+
         // Creates a User entity from the request data.
         User user = new User();
         user.setName(userRequest.getName());
         user.setEmail(email);
         user.setPhone(userRequest.getPhone());
         user.setRole(Role.RIDER);
+
         // Saves the new user and returns its response DTO.
         User savedUser = userRepository.save(user);
+
         return toResponse(savedUser);
     }
 
-    // Updates all editable fields after checking the user's existence
-    // and ensuring the normalized email is not used by another user.
+    // Updates the authenticated user's editable profile fields.
     public UserResponse updateUser(Long id, UserRequest updatedUserRequest) {
+
+        verifyOwnership(id);
+
         User user = findUserOrThrow(id);
         String email = normalizeEmail(updatedUserRequest.getEmail());
+
         // Excludes the current user from the duplicate-email check.
         if (userRepository.findByEmailAndIdNot(email, id).isPresent()) {
             throw new UserAlreadyExistsException(
                     "User with this email already exists");
         }
+
         if (userRepository.existsByPhoneAndIdNot(
                 updatedUserRequest.getPhone(), id)) {
             throw new UserAlreadyExistsException(
                     "User with this phone number already exists");
         }
+
         // Updates the user's editable fields.
         user.setName(updatedUserRequest.getName());
         user.setEmail(email);
         user.setPhone(updatedUserRequest.getPhone());
+
         // Saves the updated entity and returns its response DTO.
         User updatedUser = userRepository.save(user);
+
         return toResponse(updatedUser);
     }
 
-    // Deletes a user after verifying that the user exists.
+    // Deletes the authenticated user's account.
     public void deleteUser(Long id) {
+
+        verifyOwnership(id);
+
         User user = findUserOrThrow(id);
         userRepository.delete(user);
     }
 
-    // Partially updates a user's fields when values are supplied.
+    // Partially updates the authenticated user's profile.
     public UserResponse patchUser(Long id, UserPatchRequest request) {
+
+        verifyOwnership(id);
+
         User user = findUserOrThrow(id);
+
         // Updates the name only if provided.
         if (request.getName() != null) {
             user.setName(request.getName());
         }
+
         // Normalizes and checks the email only if provided.
         if (request.getEmail() != null) {
+
             String email = normalizeEmail(request.getEmail());
+
             if (userRepository.findByEmailAndIdNot(email, id).isPresent()) {
                 throw new UserAlreadyExistsException(
                         "User with this email already exists");
             }
+
             user.setEmail(email);
         }
+
         // Updates the phone only if provided.
         if (request.getPhone() != null) {
+
             if (userRepository.existsByPhoneAndIdNot(request.getPhone(), id)) {
                 throw new UserAlreadyExistsException(
                         "User with this phone number already exists");
             }
+
             user.setPhone(request.getPhone());
         }
+
         // Saves the partial changes and returns the response DTO.
         User updatedUser = userRepository.save(user);
+
         return toResponse(updatedUser);
     }
 
@@ -138,6 +173,40 @@ public class UserService {
                 .toList();
     }
 
+    // Verifies that the requested user ID belongs to the authenticated user.
+    private void verifyOwnership(Long requestedUserId) {
+
+        Long authenticatedUserId = getAuthenticatedUserId();
+
+        if (!requestedUserId.equals(authenticatedUserId)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access this user");
+        }
+    }
+
+    // Retrieves the authenticated user's ID from the JWT.
+    private Long getAuthenticatedUserId() {
+
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        // Rejects requests without a valid JWT authentication.
+        if (!(authentication instanceof JwtAuthenticationToken jwtAuthentication)) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access this resource");
+        }
+
+        Number userId = jwtAuthentication.getToken().getClaim("userId");
+
+        // Fails closed if the JWT does not contain a valid user ID.
+        if (userId == null) {
+            throw new AccessDeniedException(
+                    "You are not authorized to access this resource");
+        }
+
+        return userId.longValue();
+    }
+
     // Removes surrounding whitespace and converts an email to lowercase.
     private String normalizeEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
@@ -145,12 +214,14 @@ public class UserService {
 
     // Converts a User entity into a response DTO.
     private UserResponse toResponse(User user) {
+
         UserResponse response = new UserResponse();
         response.setId(user.getId());
         response.setName(user.getName());
         response.setEmail(user.getEmail());
         response.setPhone(user.getPhone());
         response.setRole(user.getRole());
+
         return response;
     }
 
