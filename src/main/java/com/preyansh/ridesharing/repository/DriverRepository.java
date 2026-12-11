@@ -18,4 +18,8 @@ public interface DriverRepository extends JpaRepository<Driver, Long> {
     // Checks whether a vehicle is already assigned to a driver.
     // Used to prevent deletion of an assigned vehicle.
     boolean existsByVehicle_Id(Long vehicleId);
+    // Authorization: checks whether the driver profile belongs to the given user.
+    boolean existsByIdAndUser_Id(Long id, Long userId);
+    // Authorization: checks whether the vehicle is assigned to the given user's driver profile.
+    boolean existsByVehicle_IdAndUser_Id(Long vehicleId, Long userId);
 }

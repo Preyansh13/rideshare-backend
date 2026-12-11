@@ -24,4 +24,8 @@ public interface RideRepository extends JpaRepository<Ride, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM Ride r WHERE r.id = :id")
     Optional<Ride> findByIdForUpdate(@Param("id") Long id);
+    // Authorization: checks whether the given user is the rider of the ride.
+    boolean existsByIdAndRider_Id(Long id, Long riderId);
+    // Authorization: checks whether the given user is the assigned driver's user.
+    boolean existsByIdAndDriver_User_Id(Long id, Long userId);
 }

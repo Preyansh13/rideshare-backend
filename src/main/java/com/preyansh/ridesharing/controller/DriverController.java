@@ -6,6 +6,7 @@ import com.preyansh.ridesharing.model.DriverStatus;
 import com.preyansh.ridesharing.service.DriverService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -22,7 +23,9 @@ public class DriverController {
     }
 
     // POST /api/drivers
-    // Create a new driver.
+    // Create a new driver. Users may only register themselves (ADMIN may register anyone).
+    // This blocks promoting another user to DRIVER.
+    @PreAuthorize("hasRole('ADMIN') or @access.isCurrentUser(#driverRequest.userId)")
     @PostMapping
     public ResponseEntity<DriverResponse> createDriver(
             @RequestBody DriverRequest driverRequest) {
@@ -33,7 +36,8 @@ public class DriverController {
     }
 
     // GET /api/drivers
-    // Retrieve all drivers.
+    // Retrieve all drivers. Only ADMIN, because the response contains licence numbers.
+    @PreAuthorize("hasRole('ADMIN')")
     @GetMapping
     public ResponseEntity<List<DriverResponse>> getAllDrivers() {
 
@@ -43,7 +47,8 @@ public class DriverController {
     }
 
     // GET /api/drivers/{driverId}
-    // Retrieve a driver by ID.
+    // Retrieve a driver by ID. Only that driver or an ADMIN.
+    @PreAuthorize("hasRole('ADMIN') or @access.isDriverOwner(#driverId)")
     @GetMapping("/{driverId}")
     public ResponseEntity<DriverResponse> getDriverById(
             @PathVariable Long driverId) {
@@ -54,7 +59,8 @@ public class DriverController {
     }
 
     // PUT /api/drivers/{driverId}
-    // Update driver details.
+    // Update driver details. Only that driver or an ADMIN.
+    @PreAuthorize("hasRole('ADMIN') or @access.isDriverOwner(#driverId)")
     @PutMapping("/{driverId}")
     public ResponseEntity<DriverResponse> updateDriver(
             @PathVariable Long driverId,
@@ -67,7 +73,8 @@ public class DriverController {
     }
 
     // PATCH /api/drivers/{driverId}/status?status=BUSY
-    // Update the driver's operational status.
+    // Update the driver's operational status. Only that driver or an ADMIN.
+    @PreAuthorize("hasRole('ADMIN') or @access.isDriverOwner(#driverId)")
     @PatchMapping("/{driverId}/status")
     public ResponseEntity<DriverResponse> updateDriverStatus(
             @PathVariable Long driverId,

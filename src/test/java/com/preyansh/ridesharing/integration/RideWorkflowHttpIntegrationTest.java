@@ -104,7 +104,7 @@ class RideWorkflowHttpIntegrationTest {
         driver = driverRepository.saveAndFlush(driver);
 
         // ACT: Create a ride through the HTTP endpoint.
-        // The rider ID is now obtained from the authenticated JWT.
+        // The rider ID is obtained from the authenticated JWT.
         RideRequest rideRequest = new RideRequest(
                 "Pune Station",
                 "Hinjewadi"
@@ -126,10 +126,11 @@ class RideWorkflowHttpIntegrationTest {
         JsonNode rideJson = objectMapper.readTree(createRideResponse);
         Long rideId = rideJson.get("id").asLong();
 
-        // ACT: Create a ride offer through the HTTP endpoint.
+        // ACT: The ride's RIDER creates an offer for the chosen driver.
+        // (Only the ride's owner or an ADMIN may create offers.)
         mockMvc.perform(post("/api/rides/{rideId}/offers/{driverId}",
                         rideId, driver.getId())
-                        .with(authenticatedAs(driverUser.getId(), "DRIVER")))
+                        .with(authenticatedAs(rider.getId(), "RIDER")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.rideId").value(rideId))
                 .andExpect(jsonPath("$.driverId").value(driver.getId()))
@@ -140,7 +141,7 @@ class RideWorkflowHttpIntegrationTest {
                 .findByRide_IdAndDriver_Id(rideId, driver.getId()))
                 .isPresent();
 
-        // ACT: Accept the ride offer through the HTTP endpoint.
+        // ACT: The addressed DRIVER accepts the ride offer.
         mockMvc.perform(patch(
                         "/api/rides/{rideId}/offers/{driverId}/accept",
                         rideId, driver.getId())
@@ -158,7 +159,7 @@ class RideWorkflowHttpIntegrationTest {
 
         assertThat(busyDriver.getStatus()).isEqualTo(DriverStatus.BUSY);
 
-        // ACT: Start the ride through the HTTP endpoint.
+        // ACT: The assigned driver starts the ride.
         mockMvc.perform(patch("/api/rides/{rideId}/start", rideId)
                         .with(authenticatedAs(driverUser.getId(), "DRIVER")))
                 .andExpect(status().isOk())
@@ -169,7 +170,7 @@ class RideWorkflowHttpIntegrationTest {
 
         assertThat(startedRide.getStatus()).isEqualTo(RideStatus.IN_PROGRESS);
 
-        // ACT: Complete the ride through the HTTP endpoint.
+        // ACT: The assigned driver completes the ride.
         mockMvc.perform(patch("/api/rides/{rideId}/complete", rideId)
                         .with(authenticatedAs(driverUser.getId(), "DRIVER")))
                 .andExpect(status().isOk())

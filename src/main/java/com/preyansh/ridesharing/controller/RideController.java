@@ -9,6 +9,7 @@ import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -26,14 +27,16 @@ public class RideController {
         this.rideService = rideService;
     }
 
-    // Retrieves all rides and returns HTTP 200 OK.
+    // Retrieves all rides and returns HTTP 200 OK. Only ADMIN.
+    @PreAuthorize("hasRole('ADMIN')")
     @GetMapping
     public List<RideResponse> getRides() {
         // Delegate ride retrieval to the service layer.
         return rideService.getRides();
     }
 
-    // Retrieves a ride by its ID and returns HTTP 200 OK.
+    // Retrieves a ride by its ID. Only the ride's rider, its assigned driver, or an ADMIN.
+    @PreAuthorize("hasRole('ADMIN') or @access.isRideParticipant(#id)")
     @GetMapping("/{id}")
     public ResponseEntity<RideResponse> getRideById(@PathVariable Long id) {
         // Delegate ride retrieval to the service layer.
@@ -42,21 +45,24 @@ public class RideController {
         return ResponseEntity.ok(rideResponse);
     }
 
-    // Retrieves all rides belonging to a specific rider.
+    // Retrieves all rides belonging to a specific rider. Only that rider or an ADMIN.
+    @PreAuthorize("hasRole('ADMIN') or @access.isCurrentUser(#riderId)")
     @GetMapping("/rider/{riderId}")
     public List<RideResponse> getRidesByRiderId(@PathVariable Long riderId) {
         // Delegate ride retrieval to the service layer.
         return rideService.getRidesByRiderId(riderId);
     }
 
-    // Retrieves all rides assigned to a specific driver.
+    // Retrieves all rides assigned to a specific driver. Only that driver or an ADMIN.
+    @PreAuthorize("hasRole('ADMIN') or @access.isDriverOwner(#driverId)")
     @GetMapping("/driver/{driverId}")
     public List<RideResponse> getRidesByDriverId(@PathVariable Long driverId) {
         // Delegate driver-based ride retrieval to the service layer.
         return rideService.getRidesByDriverId(driverId);
     }
 
-    // Retrieves rides matching the specified status.
+    // Retrieves rides matching the specified status. Only ADMIN (it spans all users).
+    @PreAuthorize("hasRole('ADMIN')")
     @GetMapping("/status/{status}")
     public List<RideResponse> getRidesByStatus(@PathVariable RideStatus status) {
         // Delegate status-based retrieval to the service layer.
@@ -64,6 +70,7 @@ public class RideController {
     }
 
     // Creates a ride from the request and returns HTTP 201 Created.
+    // The rider is taken from the JWT inside the service.
     @PostMapping
     public ResponseEntity<RideResponse> createRide(@Valid @RequestBody RideRequest request) {
         // Delegate ride creation to the service layer.
@@ -72,7 +79,8 @@ public class RideController {
         return ResponseEntity.status(HttpStatus.CREATED).body(createdRide);
     }
 
-    // Cancels a ride by its ID and returns HTTP 200 OK.
+    // Cancels a ride by its ID. Only the rider who requested it, or an ADMIN.
+    @PreAuthorize("hasRole('ADMIN') or @access.isRideRider(#id)")
     @PatchMapping("/{id}/cancel")
     public ResponseEntity<RideResponse> cancelRide(@PathVariable Long id) {
         // Delegate ride cancellation and status validation to the service layer.
@@ -81,20 +89,21 @@ public class RideController {
         return ResponseEntity.ok(cancelledRide);
     }
 
-    //Starts a ride
+    // Starts a ride. Only the assigned driver, or an ADMIN.
+    @PreAuthorize("hasRole('ADMIN') or @access.isAssignedDriver(#rideId)")
     @PatchMapping("/{rideId}/start")
     public ResponseEntity<RideResponse> startRide(@PathVariable Long rideId) {
-        // Call the service layer to validate the ride's current status and update its status from ACCEPTED to IN_PROGRESS.
+        // The service validates the ride's status and moves it from ACCEPTED to IN_PROGRESS.
         RideResponse startedRide = rideService.startRide(rideId);
         // Return HTTP 200 OK with the updated RideResponse in the body.
         return ResponseEntity.ok(startedRide);
     }
 
-    //Completes a ride
+    // Completes a ride. Only the assigned driver, or an ADMIN.
+    @PreAuthorize("hasRole('ADMIN') or @access.isAssignedDriver(#rideId)")
     @PatchMapping("/{rideId}/complete")
     public ResponseEntity<RideResponse> completeRide(@PathVariable Long rideId) {
-        // Call the service layer to complete the ride.
-        // The service validates the current ride status, changes it to COMPLETED,  and changes the assigned driver's status to AVAILABLE.
+        // The service validates the status, completes the ride and frees the driver.
         RideResponse completedRide = rideService.completeRide(rideId);
         // Return HTTP 200 OK along with the updated ride details in the response body.
         return ResponseEntity.ok(completedRide);
