@@ -2,9 +2,9 @@
 
 A ride-sharing backend built with **Java 21, Spring Boot, Spring Data JPA, Flyway, PostgreSQL, and Spring Security**.
 
-The project follows a layered monolithic architecture and implements user, driver, and vehicle management, ride lifecycle management, ride offers, password hashing, JWT-based authentication, and protected API endpoints.
+The project follows a layered monolithic architecture and implements user, driver, and vehicle management, ride lifecycle management, ride offers, password hashing, JWT-based authentication, role-based and ownership-based authorization, and protected API endpoints.
 
-The goal is to demonstrate practical backend engineering concepts, including REST API design, relational database modeling, validation, transaction management, pessimistic database locking, concurrency control, database migrations, authentication, business-rule enforcement, automated testing, PostgreSQL integration testing, HTTP-level workflow testing, and Git-based development.
+The goal is to demonstrate practical backend engineering concepts, including REST API design, relational database modeling, validation, transaction management, pessimistic database locking, concurrency control, database migrations, authentication and authorization, business-rule enforcement, automated testing, PostgreSQL integration testing, HTTP-level workflow and security testing, and Git-based development.
 
 ## Tech Stack
 
@@ -17,7 +17,7 @@ The goal is to demonstrate practical backend engineering concepts, including RES
 | Database Migrations | Flyway |
 | Build Tool | Maven |
 | API Design | REST APIs |
-| Security | Spring Security, OAuth2 Resource Server, JWT, BCrypt |
+| Security | Spring Security, OAuth2 Resource Server, JWT, BCrypt, method-level security |
 | JWT Implementation | Spring Security Nimbus |
 | API Documentation | Springdoc OpenAPI / Swagger UI |
 | Validation | Jakarta Bean Validation |
@@ -35,19 +35,20 @@ The goal is to demonstrate practical backend engineering concepts, including RES
 - Layered architecture: Controller → Service → Repository.
 - PostgreSQL persistence using Spring Data JPA.
 - Application-level duplicate checks and database uniqueness constraints for email and phone.
-- User roles: `RIDER` and `DRIVER`.
+- User roles: `RIDER`, `DRIVER`, and `ADMIN`.
 - BCrypt password hashing; plain-text passwords are not stored.
-- Search users independently by name and email.
+- Search users independently by name and email (ADMIN only).
 - Pagination and sorting through Spring Data `Pageable`.
 - Validation for names, email addresses, and phone numbers.
 - Structured exception handling for missing users and duplicate user details.
-- Automatic `RIDER` role assignment during ordinary user creation.
+- Automatic `RIDER` role assignment during registration and ordinary user creation.
 - Automatic promotion to the `DRIVER` role during driver registration.
 
 ### 2. Driver Management
 
 - Register a driver using an existing user, vehicle, and driving license number.
-- Retrieve all drivers or a driver by ID.
+- Users can only register themselves as drivers (an ADMIN may register anyone), which prevents promoting another user to `DRIVER`.
+- Retrieve all drivers (ADMIN only) or a driver by ID (that driver or an ADMIN).
 - Update driver license and vehicle details.
 - Update driver availability through a dedicated status endpoint.
 - Driver availability states: `AVAILABLE`, `BUSY`, and `OFFLINE`.
@@ -66,12 +67,13 @@ The goal is to demonstrate practical backend engineering concepts, including RES
 - Driver-to-vehicle relationship.
 - Prevent deletion of a vehicle while it is assigned to a driver.
 - Database-level foreign key and uniqueness constraints.
+- Reading, updating, or deleting a vehicle is limited to the driver it is assigned to, or an ADMIN.
 
 ### 4. Ride Management
 
 - Create and retrieve ride requests.
 - Retrieve rides by ID, rider ID, and driver ID.
-- Filter rides by status.
+- Filter rides by status (ADMIN only).
 - Ride lifecycle represented by a `RideStatus` enum.
 - Automatic ride request timestamp using a JPA lifecycle callback.
 - Driver assignment through the ride-offer workflow.
@@ -86,14 +88,15 @@ The goal is to demonstrate practical backend engineering concepts, including RES
 - Ride creation derives the rider identity from the authenticated JWT rather than accepting a rider ID from the request.
 - Pessimistic write locking for ride state transitions involving cancellation, starting, and completion.
 - Pessimistic write locking for assigned driver updates during cancellation and completion.
+- Only the ride's rider can cancel it, and only the assigned driver can start or complete it (an ADMIN can do either).
 
 ### 5. Ride Offer Management
 
 A dedicated offer workflow allows drivers to receive offers for requested rides and accept or reject them independently of the overall ride request.
 
-- Create a ride offer for a specific driver.
-- Accept a pending offer and assign the driver to the ride.
-- Reject an offer without rejecting the entire ride request.
+- Create a ride offer for a specific driver (ride's rider or ADMIN).
+- Accept a pending offer and assign the driver to the ride (the addressed driver or ADMIN).
+- Reject an offer without rejecting the entire ride request (the addressed driver or ADMIN).
 - Track offer states using `RideOfferStatus`.
 - Prevent duplicate offers for the same ride-driver pair through application-level validation and a database uniqueness constraint.
 - Validate ride status, driver availability, user role, and offer status before processing an offer.
@@ -119,7 +122,7 @@ Offer statuses:
 - Global exception handling using `@RestControllerAdvice`.
 - Structured API error responses containing HTTP status, message, request path, and timestamp.
 - Field-level validation error responses.
-- HTTP `400 Bad Request`, `401 Unauthorized`, `404 Not Found`, and `409 Conflict` handling.
+- HTTP `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, and `409 Conflict` handling.
 - Database constraint violation handling.
 - Custom exceptions for missing users, drivers, vehicles, and rides.
 - Business-rule validation for ride and offer lifecycle transitions.
@@ -127,7 +130,7 @@ Offer statuses:
 
 ### 7. Authentication and Security
 
-Authentication is implemented using Spring Security and JWT-based stateless authentication.
+Authentication is implemented using Spring Security and JWT-based stateless authentication. Authorization combines role-based rules and database-verified ownership checks.
 
 **Password security**
 
@@ -173,16 +176,55 @@ Authentication is implemented using Spring Security and JWT-based stateless auth
 - CSRF disabled for the current stateless API configuration.
 - Public access to registration and login endpoints.
 - Public access to the health endpoint and Swagger/OpenAPI documentation.
-- Authentication required for other API endpoints.
+- Authentication required for every other endpoint (deny by default).
 - OAuth2 Resource Server JWT support validates incoming bearer tokens.
 - Custom `JwtAuthenticationConverter` maps the JWT `role` claim to Spring Security authorities using the `ROLE_` prefix.
 - Method-level security enabled through `@EnableMethodSecurity`.
 
-**Current security scope**
+**Authorization**
 
-JWT authentication, login, token issuance, incoming token validation, and authenticated endpoint protection are implemented.
+Controllers declare their access rules with `@PreAuthorize`, for example:
 
-The remaining security work includes comprehensive role-based endpoint restrictions and ownership checks across user, driver, vehicle, ride, and ride-offer operations. Ride creation already uses the authenticated user's JWT identity rather than a client-supplied rider ID.
+```java
+@PreAuthorize("hasRole('ADMIN') or @access.isRideRider(#id)")
+```
+
+- `hasRole('ADMIN')` gives administrators access to every rule.
+- `AccessPolicy` (bean name `access`) holds the ownership checks: `isCurrentUser`, `isRideRider`, `isAssignedDriver`, `isRideParticipant`, `isDriverOwner`, and `isVehicleDriver`.
+- Ownership is verified against the **database**, not the JWT `role` claim. A token's role goes stale when a user is promoted to `DRIVER`, but database ownership (for example, the driver profile's user ID) does not.
+- Checks use `exists…` queries, so no entities are loaded.
+- If the target resource does not exist, the check passes so the service can return `404 Not Found` instead of a misleading `403`.
+- Denied requests return `403 Forbidden` through the global exception handler. Missing or invalid tokens return `401 Unauthorized`.
+- This closes insecure direct object reference (IDOR) vulnerabilities such as cancelling another rider's ride or accepting another driver's offer.
+
+**Access rules**
+
+| Resource | Rule |
+|---|---|
+| Users: list and search | ADMIN |
+| Users: create (legacy endpoint) | ADMIN |
+| Users: get, update, patch, delete | The user themselves (ownership checked in `UserService`) |
+| Drivers: register | The user themselves, or ADMIN |
+| Drivers: list | ADMIN |
+| Drivers: get, update, status | That driver, or ADMIN |
+| Vehicles: create | Any authenticated user |
+| Vehicles: list | ADMIN |
+| Vehicles: get, update, delete | The driver the vehicle is assigned to, or ADMIN |
+| Rides: create | Any authenticated user (rider taken from the JWT) |
+| Rides: list all, filter by status | ADMIN |
+| Rides: get by ID | The ride's rider, its assigned driver, or ADMIN |
+| Rides: by rider | That rider, or ADMIN |
+| Rides: by driver | That driver, or ADMIN |
+| Rides: cancel | The ride's rider, or ADMIN |
+| Rides: start, complete | The assigned driver, or ADMIN |
+| Offers: create | The ride's rider, or ADMIN |
+| Offers: accept, reject | The driver the offer was addressed to, or ADMIN |
+
+**Known limitations**
+
+- Vehicles have no owner column, so an unassigned vehicle can only be managed by an ADMIN, and a vehicle ID could be used by another user when registering as a driver. A dedicated `owner_id` column (new Flyway migration) is the planned fix.
+- Any user can currently register themselves as a driver; there is no verification step.
+- A role change (for example, promotion to `ADMIN`) takes effect in the JWT only after the user logs in again.
 
 ### 8. API Documentation
 
@@ -197,11 +239,13 @@ The remaining security work includes comprehensive role-based endpoint restricti
 - Flyway integration for version-controlled database schema management.
 - Initial database schema defined in `V1__initial_schema.sql`.
 - Password-hash column introduced through `V2__add_password_hash_to_users.sql`.
+- `ADMIN` role allowed in the users role check constraint through `V3__allow_admin_role.sql`.
 - Migration files stored under `src/main/resources/db/migration`.
+- Existing migrations are never edited; every schema change is a new versioned file.
 - Flyway manages schema creation and future schema changes.
 - Hibernate uses `ddl-auto=validate` to validate entity mappings against the database rather than automatically modifying the schema.
 - Existing PostgreSQL database successfully baselined at version `1`.
-- Fresh databases execute the initial migration automatically.
+- Fresh databases execute all migrations automatically.
 
 ## API Documentation
 
@@ -226,71 +270,71 @@ Authorization: Bearer <JWT_TOKEN>
 
 ### User APIs
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/api/users` | Retrieve users with pagination and sorting |
-| GET | `/api/users/{id}` | Retrieve a user by ID |
-| POST | `/api/users` | Create a user |
-| PUT | `/api/users/{id}` | Fully update a user |
-| PATCH | `/api/users/{id}` | Partially update a user |
-| DELETE | `/api/users/{id}` | Delete a user |
-| GET | `/api/users/search/name?name={name}` | Search users by name |
-| GET | `/api/users/search/email?email={email}` | Search users by email |
+| Method | Endpoint | Purpose | Access |
+|---|---|---|---|
+| GET | `/api/users` | Retrieve users with pagination and sorting | ADMIN |
+| GET | `/api/users/{id}` | Retrieve a user by ID | Owner |
+| POST | `/api/users` | Create a user | ADMIN |
+| PUT | `/api/users/{id}` | Fully update a user | Owner |
+| PATCH | `/api/users/{id}` | Partially update a user | Owner |
+| DELETE | `/api/users/{id}` | Delete a user | Owner |
+| GET | `/api/users/search/name?name={name}` | Search users by name | ADMIN |
+| GET | `/api/users/search/email?email={email}` | Search users by email | ADMIN |
 
 ### Driver APIs
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/api/drivers` | Register a driver |
-| GET | `/api/drivers` | Retrieve all drivers |
-| GET | `/api/drivers/{driverId}` | Retrieve a driver by ID |
-| PUT | `/api/drivers/{driverId}` | Update driver details |
-| PATCH | `/api/drivers/{driverId}/status?status={status}` | Update driver availability |
+| Method | Endpoint | Purpose | Access |
+|---|---|---|---|
+| POST | `/api/drivers` | Register a driver | Self or ADMIN |
+| GET | `/api/drivers` | Retrieve all drivers | ADMIN |
+| GET | `/api/drivers/{driverId}` | Retrieve a driver by ID | Driver or ADMIN |
+| PUT | `/api/drivers/{driverId}` | Update driver details | Driver or ADMIN |
+| PATCH | `/api/drivers/{driverId}/status?status={status}` | Update driver availability | Driver or ADMIN |
 
 ### Vehicle APIs
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/api/vehicles` | Register a vehicle |
-| GET | `/api/vehicles` | Retrieve all vehicles |
-| GET | `/api/vehicles/{id}` | Retrieve a vehicle by ID |
-| PUT | `/api/vehicles/{id}` | Update vehicle details |
-| DELETE | `/api/vehicles/{id}` | Delete a vehicle if it is not assigned |
+| Method | Endpoint | Purpose | Access |
+|---|---|---|---|
+| POST | `/api/vehicles` | Register a vehicle | Authenticated |
+| GET | `/api/vehicles` | Retrieve all vehicles | ADMIN |
+| GET | `/api/vehicles/{id}` | Retrieve a vehicle by ID | Assigned driver or ADMIN |
+| PUT | `/api/vehicles/{id}` | Update vehicle details | Assigned driver or ADMIN |
+| DELETE | `/api/vehicles/{id}` | Delete a vehicle if it is not assigned | Assigned driver or ADMIN |
 
 ### Ride APIs
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/api/rides` | Create a ride request for the authenticated user |
-| GET | `/api/rides` | Retrieve all rides |
-| GET | `/api/rides/{id}` | Retrieve a ride by ID |
-| GET | `/api/rides/rider/{riderId}` | Retrieve rides belonging to a rider |
-| GET | `/api/rides/driver/{driverId}` | Retrieve rides assigned to a driver |
-| GET | `/api/rides/status/{status}` | Filter rides by status |
-| PATCH | `/api/rides/{id}/cancel` | Cancel an eligible ride |
-| PATCH | `/api/rides/{rideId}/start` | Start an accepted ride |
-| PATCH | `/api/rides/{rideId}/complete` | Complete a ride in progress |
+| Method | Endpoint | Purpose | Access |
+|---|---|---|---|
+| POST | `/api/rides` | Create a ride request for the authenticated user | Authenticated |
+| GET | `/api/rides` | Retrieve all rides | ADMIN |
+| GET | `/api/rides/{id}` | Retrieve a ride by ID | Rider, assigned driver, or ADMIN |
+| GET | `/api/rides/rider/{riderId}` | Retrieve rides belonging to a rider | That rider or ADMIN |
+| GET | `/api/rides/driver/{driverId}` | Retrieve rides assigned to a driver | That driver or ADMIN |
+| GET | `/api/rides/status/{status}` | Filter rides by status | ADMIN |
+| PATCH | `/api/rides/{id}/cancel` | Cancel an eligible ride | Rider or ADMIN |
+| PATCH | `/api/rides/{rideId}/start` | Start an accepted ride | Assigned driver or ADMIN |
+| PATCH | `/api/rides/{rideId}/complete` | Complete a ride in progress | Assigned driver or ADMIN |
 
 The ride creation request contains pickup and drop-off locations. The rider ID is obtained from the authenticated JWT.
 
 ### Ride Offer APIs
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/api/rides/{rideId}/offers/{driverId}` | Create a ride offer |
-| PATCH | `/api/rides/{rideId}/offers/{driverId}/accept` | Accept a pending offer |
-| PATCH | `/api/rides/{rideId}/offers/{driverId}/reject` | Reject a pending offer |
+| Method | Endpoint | Purpose | Access |
+|---|---|---|---|
+| POST | `/api/rides/{rideId}/offers/{driverId}` | Create a ride offer | Ride's rider or ADMIN |
+| PATCH | `/api/rides/{rideId}/offers/{driverId}/accept` | Accept a pending offer | Addressed driver or ADMIN |
+| PATCH | `/api/rides/{rideId}/offers/{driverId}/reject` | Reject a pending offer | Addressed driver or ADMIN |
 
 The dedicated ride-offer endpoints handle driver acceptance and rejection. There are no active direct ride accept/reject routes in the current `RideController`.
 
 ### Utility APIs
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/api/health` | Return application health status |
-| GET | `/api/hello` | Return a simple application availability message |
+| Method | Endpoint | Purpose | Access |
+|---|---|---|---|
+| GET | `/api/health` | Return application health status | Public |
+| GET | `/api/hello` | Return a simple application availability message | Authenticated |
 
-Protected endpoints require a valid JWT bearer token. Public endpoints are configured in `SecurityConfig`.
+Public endpoints are configured in `SecurityConfig`. Per-endpoint role and ownership rules are declared with `@PreAuthorize` on the controllers.
 
 ## Ride Lifecycle
 
@@ -325,6 +369,8 @@ Endpoint:
 
 `POST /api/rides/{rideId}/offers/{driverId}`
 
+Only the ride's rider (who chooses the driver) or an ADMIN may create the offer.
+
 The application checks that:
 
 1. The ride exists.
@@ -343,7 +389,7 @@ Endpoint:
 
 `PATCH /api/rides/{rideId}/offers/{driverId}/accept`
 
-When a driver accepts a pending offer:
+Only the addressed driver or an ADMIN may accept. When a driver accepts a pending offer:
 
 1. The ride is retrieved with a pessimistic write lock.
 2. The ride must still be `REQUESTED` and unassigned.
@@ -365,7 +411,7 @@ Endpoint:
 
 `PATCH /api/rides/{rideId}/offers/{driverId}/reject`
 
-Rejecting a pending offer:
+Only the addressed driver or an ADMIN may reject. Rejecting a pending offer:
 
 - Changes the offer status to `REJECTED`.
 - Leaves the ride in `REQUESTED` status if it has not been assigned.
@@ -381,7 +427,7 @@ Endpoint:
 
 `PATCH /api/rides/{rideId}/start`
 
-Only a ride in `ACCEPTED` status can be started.
+Only the assigned driver or an ADMIN may start the ride, and only a ride in `ACCEPTED` status can be started.
 
 The service retrieves the ride using a pessimistic write lock before validating its state and changing it to `IN_PROGRESS`.
 
@@ -400,7 +446,7 @@ Endpoint:
 
 `PATCH /api/rides/{rideId}/complete`
 
-Only a ride in `IN_PROGRESS` status with an assigned driver can be completed.
+Only the assigned driver or an ADMIN may complete the ride. Only a ride in `IN_PROGRESS` status with an assigned driver can be completed.
 
 The service:
 
@@ -421,7 +467,7 @@ Endpoint:
 
 `PATCH /api/rides/{id}/cancel`
 
-Cancellation is permitted for rides in `REQUESTED` or `ACCEPTED` status.
+Only the ride's rider or an ADMIN may cancel. Cancellation is permitted for rides in `REQUESTED` or `ACCEPTED` status.
 
 The service:
 
@@ -468,6 +514,7 @@ The `drivers` entity mapping defines:
 
 - Vehicle registration number is required and unique.
 - User email and phone are mapped as unique columns.
+- The `users.role` column is restricted to `RIDER`, `DRIVER`, and `ADMIN` by a CHECK constraint.
 - Foreign keys maintain the relationships between drivers, users, vehicles, rides, and ride offers.
 
 ### Ride Indexes
@@ -494,6 +541,7 @@ Migrations:
 
 - `V1__initial_schema.sql` — creates the initial application schema.
 - `V2__add_password_hash_to_users.sql` — adds the password-hash column to users.
+- `V3__allow_admin_role.sql` — replaces the role CHECK constraint so that `ADMIN` is a valid role.
 
 The initial migration creates the core application schema, including:
 
@@ -523,42 +571,34 @@ spring.jpa.hibernate.ddl-auto=validate
 
 Hibernate is configured with `ddl-auto=validate`. It validates the entity mappings against the database schema instead of automatically creating or updating database tables.
 
-Future schema changes should be introduced through new, versioned Flyway migration files rather than manual database changes or Hibernate schema updates.
+Existing migration files must never be edited. Future schema changes should be introduced through new, versioned Flyway migration files rather than manual database changes or Hibernate schema updates.
 
 ## Automated Testing
 
 The project uses **JUnit 5, Mockito, Spring MVC Test / MockMvc, Spring Boot Test, Testcontainers, and AssertJ**.
 
-The latest confirmed full regression run after the authentication and security changes completed successfully using:
+The full regression suite passes using:
 
 ```bash
 mvn clean test
 ```
 
-The full regression suite passed with no reported test failures or errors.
-
-Focused authentication and security-related test runs have also passed, including:
-
-- `PasswordConfigTest` — BCrypt password encoder behavior.
-- `AuthServiceTest` — registration and login business logic.
-- `AuthControllerTest` — registration and login HTTP behavior.
-- `JwtServiceTest` — JWT generation and claims.
-- Ride controller and integration tests updated for authenticated ride creation.
-
-The exact overall test count should be taken from the latest Maven Surefire summary rather than an earlier test run.
+The exact test count should be taken from the latest Maven Surefire summary rather than an earlier test run.
 
 ### Testing Layers
 
 - **Service unit tests:** Mockito isolates service logic and verifies business rules, validation, and error scenarios.
-- **Controller tests:** `@WebMvcTest` and MockMvc exercise HTTP-layer behavior without starting the full application.
+- **Controller tests:** `@WebMvcTest` and MockMvc exercise HTTP-layer behavior without starting the full application. Method-level security is not enforced in these slice tests.
+- **Authorization policy unit tests:** `AccessPolicyTest` verifies every ownership rule, including the missing-resource and unauthenticated cases.
 - **Repository integration test:** `@DataJpaTest` runs against a real PostgreSQL container and verifies persistence, entity relationships, and the ride creation timestamp.
 - **Workflow integration tests:** `@SpringBootTest` runs service workflows against PostgreSQL through Testcontainers.
-- **HTTP-level integration test:** `@SpringBootTest` with `@AutoConfigureMockMvc` exercises application HTTP endpoints against a PostgreSQL Testcontainers database.
+- **HTTP-level integration tests:** `@SpringBootTest` with `@AutoConfigureMockMvc` exercises application HTTP endpoints against a PostgreSQL Testcontainers database.
+- **Security integration tests:** `SecurityAuthorizationHttpIntegrationTest` verifies the real security wiring: `401` without a token, `403` for non-admins and non-owners, success for owners and admins, and that a forbidden request changes nothing in the database.
 - **Concurrency integration tests:** Separate threads attempt competing operations against the same ride. The tests verify that only one driver can accept a ride and that concurrent duplicate offer creation does not produce duplicate offers.
 - **Database constraint test:** Attempts to insert duplicate ride-driver offers directly and verifies that PostgreSQL rejects the duplicate.
 - **Authentication tests:** Verify registration, login, password matching, JWT generation, and token claims.
 - **Application context test:** Starts the Spring application context using a PostgreSQL Testcontainers database.
-- **Migration validation:** Application startup and PostgreSQL-backed tests verify that Flyway migration setup works with the configured database.
+- **Migration validation:** Application startup and PostgreSQL-backed tests verify that all Flyway migrations (including the `ADMIN` role constraint in V3) apply to fresh databases.
 
 ### Important Tested Scenarios
 
@@ -580,6 +620,11 @@ The exact overall test count should be taken from the latest Maven Surefire summ
 - HTTP-level ride lifecycle through MockMvc requests.
 - Verification of HTTP response statuses and response bodies during the ride workflow.
 - Verification of persisted ride, offer, and driver states after HTTP operations.
+- A rider cannot cancel another rider's ride; a non-assigned driver cannot start a ride.
+- A user cannot register another user as a driver, and the victim's role stays unchanged.
+- A driver cannot accept an offer addressed to another driver.
+- Non-admin users cannot list all rides; admins can.
+- The `ADMIN` role can be persisted after migration V3.
 - Competing offer acceptance attempts against the same ride using concurrent threads.
 - Concurrent attempts to create duplicate offers for the same ride-driver pair.
 - Database-level duplicate offer rejection through the PostgreSQL unique constraint.
@@ -588,7 +633,11 @@ The exact overall test count should be taken from the latest Maven Surefire summ
 
 The PostgreSQL-backed tests use **Testcontainers** with the `postgres:16-alpine` image. Docker must be running when executing the full test suite.
 
-The service-level workflow integration tests invoke the service layer directly. The separate HTTP workflow integration test exercises the application's HTTP endpoints using MockMvc.
+The service-level workflow integration tests invoke the service layer directly, so they bypass controller-level authorization. The HTTP workflow and security tests exercise the full filter chain and method security.
+
+### Test Configuration
+
+Tests use a test-only JWT signing secret defined in `src/test/resources/config/application.properties`. It is loaded in addition to the main `application.properties`, so tests do not need a `JWT_SECRET` environment variable. This value must never be used outside tests.
 
 ### Running Tests
 
@@ -616,6 +665,12 @@ Run the HTTP-level workflow integration test:
 mvn -Dtest=RideWorkflowHttpIntegrationTest test
 ```
 
+Run the authorization tests:
+
+```bash
+mvn -Dtest=AccessPolicyTest,SecurityAuthorizationHttpIntegrationTest test
+```
+
 Run authentication tests:
 
 ```bash
@@ -628,7 +683,7 @@ Run an individual test method:
 mvn -Dtest=RideOfferServiceTest#rejectOffer_shouldThrowException_whenOfferIsAlreadyProcessed test
 ```
 
-**Note:** Testcontainers integration and application-context tests require a working Docker environment. The application and tests also require the JWT signing secret to be configured.
+**Note:** Testcontainers integration and application-context tests require a working Docker environment.
 
 ## Architecture
 
@@ -640,6 +695,7 @@ Client / Postman / Swagger UI
            v
     Spring Security
     JWT Authentication
+    Method Security (@PreAuthorize + AccessPolicy)
            |
            v
        Controller
@@ -656,7 +712,7 @@ Client / Postman / Swagger UI
 
 ### Layer Responsibilities
 
-- **Security layer:** Validates JWT bearer tokens and establishes the authenticated security context.
+- **Security layer:** Validates JWT bearer tokens, establishes the authenticated security context, and enforces role and ownership rules before controller methods run.
 - **Controller:** Handles HTTP requests, path variables, query parameters, request data, and response status codes.
 - **Service:** Implements business rules, validates state transitions, coordinates operations, and manages transactions.
 - **Repository:** Provides database access through Spring Data JPA.
@@ -671,7 +727,8 @@ Client / Postman / Swagger UI
 ```text
 User
  ├── Role: RIDER
- └── Role: DRIVER
+ ├── Role: DRIVER
+ └── Role: ADMIN
        |
        v
      Driver
@@ -699,7 +756,7 @@ The project is currently a **monolithic application, not a microservices archite
 
 ## Project Status
 
-**Status: Core user, driver, vehicle, ride, and ride-offer workflows are implemented. Flyway database migration support is integrated. BCrypt password hashing, rider registration, login, JWT issuance and validation, stateless authentication, and protected API endpoints are implemented. Ride creation uses the authenticated user's identity. Comprehensive role-based authorization and resource-ownership enforcement remain in progress. The latest full regression run after the security changes passed.**
+**Status: Core user, driver, vehicle, ride, and ride-offer workflows are implemented. Flyway database migration support is integrated. BCrypt password hashing, rider registration, login, JWT issuance and validation, stateless authentication, and role-based plus ownership-based authorization are implemented across all controllers. The full regression suite passes.**
 
 ### Implemented
 
@@ -726,7 +783,7 @@ The project is currently a **monolithic application, not a microservices archite
 - Pessimistic write locking for ride cancellation, ride start, and ride completion.
 - Pessimistic write locking for assigned driver updates during cancellation and completion.
 - Database constraints and ride indexes.
-- Flyway integration and versioned database migrations.
+- Flyway integration and versioned database migrations (V1 to V3).
 - Existing PostgreSQL database successfully baselined at version `1`.
 - Hibernate schema validation through `ddl-auto=validate`.
 - Swagger / OpenAPI integration.
@@ -748,39 +805,34 @@ The project is currently a **monolithic application, not a microservices archite
 - Role claim conversion to Spring Security authorities.
 - Method-level security enabled.
 - Ride creation using the authenticated user's JWT identity.
-- Updated ride controller, service, and integration tests for authenticated ride creation.
-- Successful full regression run after the latest authentication and security changes.
+- `ADMIN` role supported in the database (Flyway V3).
+- `@PreAuthorize` rules on every controller combining ADMIN access with ownership checks.
+- `AccessPolicy` bean with database-verified ownership checks for users, drivers, vehicles, rides, and offers.
+- Prevention of privilege escalation through driver registration.
+- Authorization unit tests and PostgreSQL-backed HTTP security integration tests.
+- Self-contained test configuration (no environment variable needed to run tests).
 
 ### In Progress
 
-- Comprehensive role-based authorization for rider and driver operations.
-- Ownership checks for user profiles, vehicles, driver profiles, rides, and ride offers.
-- Ensuring drivers can only accept or reject offers addressed to their own driver records.
-- Ensuring only assigned drivers can start or complete rides.
-- Ensuring only the owning rider can cancel a ride.
-- Reviewing API access rules and authorization tests across all controllers.
-- Expanding integration coverage for additional database and transaction edge cases.
-- Improving request validation and API response consistency.
 - Deciding how existing accounts without password hashes will be onboarded or prompted to set passwords.
+- Expanding integration coverage for additional database and transaction edge cases.
+- Improving request validation and API response consistency (for example, validation on driver requests).
 
 ### Planned Improvements
 
 #### 1. Backend Quality and Testing
 
 - Add more integration tests for database and transaction edge cases.
-- Expand security and ownership authorization tests.
 - Review API response and error-response consistency.
 - Continue adding edge-case tests as business rules evolve.
 
 #### 2. Security
 
-- Complete role-based authorization for riders and drivers.
-- Add ownership checks to all user-specific operations.
-- Secure driver registration and driver profile management.
-- Ensure ride-offer operations verify the authenticated driver's identity.
-- Ensure ride lifecycle operations enforce the correct rider or driver ownership.
-- Decide how existing accounts without password hashes will be onboarded.
+- Add an owner column for vehicles through a new Flyway migration, so unassigned vehicles have an owner.
+- Add a driver verification step before a user can become a driver.
 - Review token expiration, signing-secret rotation, and authentication error handling.
+- Return JSON bodies for `401` responses.
+- Decide how existing accounts without password hashes will be onboarded.
 
 #### 3. Additional Features
 
@@ -832,9 +884,11 @@ Flyway is enabled by default in the application configuration.
 
 For a fresh, empty database, Flyway executes the available migrations automatically.
 
-For an existing non-empty database without Flyway history, the configured baseline settings allow Flyway to baseline it at version `1`. In this case, the initial V1 migration is not executed against the existing tables.
+For an existing non-empty database without Flyway history, the configured baseline settings allow Flyway to baseline it at version `1`. In this case, the initial V1 migration is not executed against the existing tables, but later migrations (V2, V3) are applied.
 
 **Important:** Baseline an existing database only after confirming that its schema is compatible with the expected application schema. Do not use baseline settings as a substitute for reviewing an unknown database.
+
+**Check before upgrading an existing database:** V3 drops the constraint named `users_role_check`. Confirm that name with `\d users` in `psql`. If your constraint has a different name, adjust V3 before the first run.
 
 ### 3. Configure Environment Variables
 
@@ -864,7 +918,7 @@ export JWT_SECRET=your_base64_encoded_32_byte_secret
 
 Use the username and password configured for your local PostgreSQL instance.
 
-The JWT secret must be available to the application and test processes. IntelliJ Run Configuration environment variables are separate from standalone PowerShell sessions, so configure the variables in each environment where they are needed.
+The JWT secret must be available to the running application. IntelliJ Run Configuration environment variables are separate from standalone PowerShell sessions, so configure the variables in each environment where you run the application. Automated tests use their own test-only secret and do not need `JWT_SECRET`.
 
 Do not commit database passwords, JWT signing secrets, API keys, or other secrets. Keep local credentials outside version control. Changing the JWT secret invalidates tokens signed with the previous secret.
 
@@ -931,7 +985,20 @@ Example request:
 
 A successful login returns a JWT access token.
 
-### 7. Access Protected APIs
+### 7. Create an Admin for Local Development
+
+There is no public way to create an administrator. For local development:
+
+1. Register normally through `POST /api/auth/register`.
+2. Promote the account in PostgreSQL:
+
+```sql
+UPDATE users SET role = 'ADMIN' WHERE email = 'rahul@example.com';
+```
+
+3. Log in again. The role is stored inside the JWT at login, so the new role only appears in a new token.
+
+### 8. Access Protected APIs
 
 Include the JWT in the Authorization header:
 
@@ -943,18 +1010,18 @@ For example:
 
 ```http
 GET http://localhost:8080/api/users
-Authorization: Bearer <JWT_TOKEN>
+Authorization: Bearer <ADMIN_JWT_TOKEN>
 ```
 
-The security configuration currently permits registration, login, health checks, and Swagger/OpenAPI documentation without authentication. Other API endpoints require a valid JWT.
+The security configuration permits registration, login, health checks, and Swagger/OpenAPI documentation without authentication. Other API endpoints require a valid JWT, and most also require a specific role or ownership of the target resource (see the access rules above). A request that fails these rules receives `403 Forbidden`.
 
-### 8. Check Application Health
+### 9. Check Application Health
 
 ```http
 GET http://localhost:8080/api/health
 ```
 
-### 9. Test the APIs
+### 10. Test the APIs
 
 Use Postman or Swagger UI to send requests to the locally running application, typically at `http://localhost:8080`.
 
@@ -988,7 +1055,7 @@ PATCH  /api/rides/4/complete
 PATCH  /api/rides/8/cancel
 ```
 
-These examples illustrate endpoint formats. Use IDs and states that exist in your own database. Protected endpoints require a valid bearer token. A ride offer must be pending to be accepted or rejected, and a ride must be accepted before it can be started.
+These examples illustrate endpoint formats. Use IDs and states that exist in your own database, and a token whose user is allowed to perform each operation. A ride offer must be pending to be accepted or rejected, and a ride must be accepted before it can be started.
 
 ## Learning Objectives
 
@@ -1002,6 +1069,7 @@ This project is designed to strengthen practical backend engineering skills, inc
 - Flyway database migrations and schema versioning.
 - DTOs, validation, and exception handling.
 - Spring Security configuration and stateless authentication.
+- Role-based and ownership-based authorization, and preventing insecure direct object references (IDOR).
 - BCrypt password hashing and JWT fundamentals.
 - JWT claims, token validation, and authentication filters.
 - Transaction management and JPA dirty checking.
@@ -1011,7 +1079,7 @@ This project is designed to strengthen practical backend engineering skills, inc
 - Pessimistic database locking and concurrency fundamentals.
 - Unit and MVC-slice testing with JUnit 5, Mockito, and MockMvc.
 - PostgreSQL integration testing with Testcontainers.
-- HTTP-level integration testing of REST workflows.
+- HTTP-level integration and security testing of REST workflows.
 - Database constraint testing.
 - Concurrent workflow testing.
 - API testing, debugging, and error handling.
